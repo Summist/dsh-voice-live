@@ -1,0 +1,58 @@
+# dependencies
+node_modules/
+.pnpm-store/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# downloaded models and binaries
+models/
+downloads/
+.voice-live/
+*.onnx
+*.bin
+*.gguf
+*.safetensors
+*.pt
+*.pth
+
+# secrets and local config
+.env
+.env.*
+*.key
+*.pem
+secrets/
+*.secret.*
+
+# build / runtime
+dist/
+build/
+out/
+coverage/
+.cache/
+cache/
+tmp/
+temp/
+logs/
+*.log
+
+# local audio
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.flac
+*.pcm
+*.webm
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example

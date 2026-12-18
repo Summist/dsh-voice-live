@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "providerId": "voice-live-wake",
+  "sampleRate": 16000,
+  "maxCharacters": 1000,
+  "runtime": { "sherpaOnnxNode": "2.0.4" },
+  "voices": [
+    {
+      "id": "wake-ru",
+      "names": { "ru": "Русский потоковый детектор", "en": "Russian streaming detector" },
+      "language": "ru-RU",
+      "extractOnly": true,
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16.tar.bz2",
+        "bytes": 24110855,
+        "sha256": "6ba68a01ff3c5445aaf2d61e9b97b026f1149dcc9049d11af3f44f55176341d8",
+        "root": "sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16"
+      },
+      "files": [
+        { "path": "encoder.int8.onnx", "role": "encoder", "bytes": 26214060, "sha256": "e0db705e94ec35d803b1df4f40cda23d064e1142977c80ab288430b109777a9d" },
+        { "path": "decoder.onnx", "role": "decoder", "bytes": 2093080, "sha256": "89b3088a9e20e1ef7f2e85ce1a3478afe6a9c4ac57369cabcc4beb8e95328ea0" },
+        { "path": "joiner.int8.onnx", "role": "joiner", "bytes": 259417, "sha256": "b55784b071ab7512eab4c7c44e4f5478284ef33c83562cc6a249b972515a31e5" },
+        { "path": "tokens.txt", "role": "tokens", "bytes": 6388, "sha256": "93bbbc0bae6b78c0bbb743d4aa9fded3bb5ff3aac5f0200e3a769a5a05e0fdf6" }
+      ],
+      "provenance": {
+        "upstream": "https://huggingface.co/alphacep/vosk-model-small-streaming-ru",
+        "runtime": "https://github.com/k2-fsa/sherpa-onnx",
+        "runtimeLicense": "Apache-2.0"
+      }
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "providerId": "voice-live-local",
+  "sampleRate": 22050,
+  "maxCharacters": 5000,
+  "runtime": {
+    "sherpaOnnxNode": "2.0.4",
+    "piperPhonemizeNode": "1.6.1"
+  },
+  "voices": [
+    {
+      "id": "dmitri",
+      "names": {
+        "ru": "Дмитрий",
+        "en": "Dmitri"
+      },
+      "language": "ru-RU",
+      "quality": "medium-int8",
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2",
+        "bytes": 21129441,
+        "sha256": "7636793307f634ce54c6e65528a91a61683114f1a6635a08caf64ba6c54e6a63",
+        "root": "vits-piper-ru_RU-dmitri-medium-int8"
+      },
+      "files": [
+        {
+          "path": "ru_RU-dmitri-medium.onnx",
+          "role": "model",
+          "bytes": 18579710,
+          "sha256": "e8b5eb00aba2b96497361c1ac11ad7f6c19e4f92fb25099afd589f1d4ac5ccc6"
+        },
+        {
+          "path": "tokens.txt",
+          "role": "tokens",
+          "bytes": 907,
+          "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
+        }
+      ],
+      "provenance": {
+        "upstream": "https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium",
+        "repositoryLicense": "MIT",
+        "dataset": "https://github.com/OHF-Voice/voice-datasets",
+        "datasetLicense": "CC0",
+        "modelCard": "MODEL_CARD"
+      }
+    },
+    {
+      "id": "denis",
+      "names": {
+        "ru": "Денис",
+        "en": "Denis"
+      },
+      "language": "ru-RU",
+      "quality": "medium-int8",
+      "archive": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium-int8.tar.bz2",
+        "bytes": 21058905,
+        "sha256": "d710e29eb7854c42461d16d65d3cef753cc559639ca75806edc75ba71f23af66",
+        "root": "vits-piper-ru_RU-denis-medium-int8"
+      },
+      "files": [
+        {
+          "path": "ru_RU-denis-medium.onnx",
+          "role": "model",
+          "bytes": 18579716,
+          "sha256": "17c2e7eb5c3876e62e0028549c3a91a344c658db2eb7a2f137bf0337b9342276"
+        },
+        {
+          "path": "tokens.txt",
+          "role": "tokens",
+          "bytes": 907,
+          "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
+        }
+      ],
+      "provenance": {
+        "upstream": "https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium",
+        "repositoryLicense": "MIT",
+        "dataset": "https://github.com/OHF-Voice/voice-datasets",
+        "datasetLicense": "CC0",
+        "modelCard": "MODEL_CARD"
+      }
+    }
+  ]
+}

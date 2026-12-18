@@ -1,0 +1,16 @@
+{
+  "name": "dsh-voice-live-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local voice mode for DeepSeek Harness: verified offline TTS/STT, wake word, Silero VAD and Voice Live UI",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Summist/dsh-voice-live.git" },
+  "homepage": "https://github.com/Summist/dsh-voice-live#readme",
+  "bugs": { "url": "https://github.com/Summist/dsh-voice-live/issues" },
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/test-all.mjs",
+    "check:docs": "node scripts/check-docs.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

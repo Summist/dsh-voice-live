@@ -1,0 +1,18 @@
+- insert:
+    - id: voice-live
+      name: 'dsh-voice-live'
+      config:
+        sttCacheDir: !!js dshHomePath('voice-live', 'stt')
+        wakeCacheDir: !!js dshHomePath('voice-live', 'wake')
+        vadCacheDir: !!js dshHomePath('voice-live', 'vad')
+        wakeKeyword: Дипсик
+        wakeAliases: [дипсик, дип сик, deepseek, deep seek]
+        outputVolume: 1
+        speechRate: 1
+        microphoneId: ''
+        ttsVoice: dmitri
+        phraseEndDelayMs: 500
+        vadThreshold: 0.5
+        vadMinSpeechMs: 250
+        vadMaxPhraseSec: 30
+        wakeFeedMs: 100

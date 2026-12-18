@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "providerId": "voice-live-codeswitch",
+  "modelId": "codeswitch-turbo-v1",
+  "license": "Apache-2.0",
+  "upstream": {
+    "repository": "coriollon/whisper-large-v3-turbo-russian-codeswitch",
+    "revision": "bf64d2a976a268e35041f74233f889f951f0f676",
+    "baseModel": "openai/whisper-large-v3-turbo",
+    "purpose": "Russian speech with embedded English technical terms"
+  },
+  "python": {
+    "minimum": "3.12",
+    "packages": ["faster-whisper==1.2.1", "ctranslate2==4.9.4", "numpy==2.5.5"],
+    "computeType": "int8",
+    "threads": 4,
+    "initialPrompt": "Диктовка по-русски с английскими терминами: Дипсик, DeepSeek Harness, GitHub Actions, README, Python, Docker, git push, Git Pull, Chrome, YouTube, English, JavaScript, TypeScript, React, Node.js, API, PowerShell, Windows, Linux."
+  },
+  "sampleRate": 16000,
+  "totalBytes": 819108016,
+  "files": [
+    { "path": "model.bin", "bytes": 814054531, "sha256": "c7d582e058485b7d5d4572afad105127a3d82e85bb0bf91bf8f91f05fc15c4e2" },
+    { "path": "config.json", "bytes": 2487, "sha256": "27ec8ecb8ba05f3ac81522a7a035bd5ab19a5b567640bf68ccec90ded4fc1726" },
+    { "path": "preprocessor_config.json", "bytes": 372, "sha256": "7115dbee2f5e34ad0507854a7a77f9116e6e2620c0efd226914bb63cc2055b50" },
+    { "path": "tokenizer.json", "bytes": 3930645, "sha256": "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b" },
+    { "path": "vocabulary.json", "bytes": 1119981, "sha256": "697ee5a65726e46b4d294d1a243d98e1878f5d81caba17891b1c5ebab7a912a9" }
+  ]
+}

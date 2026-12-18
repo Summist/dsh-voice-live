@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Voice Live: voice commands",
+    "description": "Local voice mode: GigaAM v4 transcribes Russian speech on CPU, the command immediately steers the current DSH turn, and the final reply is spoken by the local Voice Live TTS provider. STT, wake-word and Silero VAD models download automatically on first activation and work offline afterwards. Requires the Voice Live local TTS bundle, Windows x64 and microphone permission."
+  }
+}

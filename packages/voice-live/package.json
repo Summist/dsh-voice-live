@@ -1,0 +1,53 @@
+{
+  "name": "dsh-voice-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local voice commands for DSH with selectable code-switch Whisper or GigaAM STT, wake-word/VAD and local automatic speech playback",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Summist/dsh-voice-live.git", "directory": "packages/voice-live" },
+  "homepage": "https://github.com/Summist/dsh-voice-live#readme",
+  "bugs": { "url": "https://github.com/Summist/dsh-voice-live/issues" },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./wake-word": "./lib/wake-word.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib",
+    "python",
+    "assets/*.json",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dependencies": {
+    "dsh-voice-live-tts": "file:../voice-live-tts",
+    "sherpa-onnx-node": "2.0.4"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

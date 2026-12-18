@@ -1,0 +1,13 @@
+- insert:
+    - id: voice-live-text-to-speech
+      name: '@deepseek-ai/dsh-text-to-speech'
+      config:
+        defaultProvider: voice-live-local
+    - id: voice-live-tts
+      name: 'dsh-voice-live-tts'
+      config:
+        cacheDir: !!js dshHomePath('voice-live', 'tts')
+    - id: voice-live-read-aloud
+      name: '@deepseek-ai/dsh-read-aloud'
+    - id: voice-live-ui-read-aloud
+      name: '@deepseek-ai/dsh-client-ui-read-aloud'

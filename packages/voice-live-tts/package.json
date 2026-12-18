@@ -1,0 +1,62 @@
+{
+  "name": "dsh-voice-live-tts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Russian Piper-format speech synthesis for DeepSeek Harness with automatic model download",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Summist/dsh-voice-live.git", "directory": "packages/voice-live-tts" },
+  "homepage": "https://github.com/Summist/dsh-voice-live#readme",
+  "bugs": { "url": "https://github.com/Summist/dsh-voice-live/issues" },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./runtime": "./lib/runtime.js",
+    "./lib/*": "./lib/*",
+    "./manifest": "./assets/models.json"
+  },
+  "bin": {
+    "voice-live-tts": "./bin/voice-live-tts.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib",
+    "bin",
+    "assets/models.json",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "voice": "node ./bin/voice-live-tts.js"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dependencies": {
+    "piper-phonemize-node": "1.6.1",
+    "sherpa-onnx-node": "2.0.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  }
+}

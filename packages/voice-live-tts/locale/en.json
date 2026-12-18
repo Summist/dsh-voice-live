@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Voice Live: local speech",
+    "description": "Reads assistant replies aloud with the local Russian voices Dmitri and Denis, without cloud services or paid APIs. Models download and verify automatically on first activation. Use Read aloud under a finished reply. Requires Windows x64 and DSH 0.3.0-rc.2; synthesis runs on CPU and works offline after preparation."
+  }
+}
