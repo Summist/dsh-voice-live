@@ -79,6 +79,52 @@ test('long replies split at sentence boundaries under the provider character lim
   assert.equal(pieces.join(' ').replace(/\s+/g, ' '), sentence.repeat(45).trim());
 });
 
+test('continuous wake binding is released when its owning tab stops sending audio', () => {
+  const { service } = fixture();
+  service.wake = {
+    ready: true,
+    engine: { recognizer: { createStream: () => ({}), reset() {}, isEndpoint: () => false } },
+    feed: () => '',
+  };
+  service.wakeArmed = true;
+  service.wakeSessionId = 'tab-a';
+  service.wakeCapturing = true;
+  service.wakeRemainder = 'недописанная команда';
+  service.wakeArmedAt = 1000;
+  service.wakeLastFeedAt = 0;
+  assert.equal(service.sweepWakeLease(30000), false, 'permission prompt gets a grace period before the first audio packet');
+  assert.equal(service.wakeArmed, true);
+  assert.equal(service.sweepWakeLease(31001), true);
+  assert.equal(service.wakeArmed, false);
+  assert.equal(service.wakeSessionId, null);
+  assert.equal(service.wakeRemainder, '');
+
+  service.armWake('tab-b');
+  const startedAt = service.wakeArmedAt;
+  service.feedWake('tab-b', Buffer.alloc(640));
+  assert.equal(service.wakeLastFeedAt >= startedAt, true);
+  const fedAt = service.wakeLastFeedAt;
+  assert.equal(service.sweepWakeLease(fedAt + 4500), false, 'an active stream keeps its lease');
+  assert.equal(service.sweepWakeLease(fedAt + 5001), true, 'a closed or reloaded tab loses the binding');
+  assert.deepEqual(service.feedWake('tab-b', Buffer.alloc(640)), { armed: false, detected: null });
+});
+
+test('rebinding continuous listening rejects PCM from the old tab and accepts only the new owner', () => {
+  const { service } = fixture();
+  service.wake = {
+    ready: true,
+    engine: { recognizer: { createStream: () => ({}), reset() {}, isEndpoint: () => false } },
+    feed: () => '',
+  };
+  assert.equal(service.armWake('tab-a'), true);
+  assert.equal(service.feedWake('tab-a', Buffer.alloc(320)).armed, true);
+  assert.equal(service.armWake('tab-b'), true);
+  assert.deepEqual(service.feedWake('tab-a', Buffer.alloc(320)), { armed: false, detected: null });
+  assert.equal(service.feedWake('tab-b', Buffer.alloc(320)).armed, true);
+  assert.equal(service.wakeArmed, true);
+  assert.equal(service.wakeSessionId, 'tab-b');
+});
+
 test('push-to-talk audio becomes a current-session prompt, final reply audio and completion', async () => {
   const { service, prompts } = fixture();
   const accepted = await service.acceptAudio('session-1', Buffer.alloc(640), new AbortController().signal);

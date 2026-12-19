@@ -20,6 +20,8 @@ export const PREFERENCE_DEFAULTS = Object.freeze({
 });
 export const TTS_VOICE_IDS = Object.freeze(['dmitri', 'denis']);
 export const STT_ENGINE_IDS = Object.freeze(['codeswitch', 'gigaam']);
+export const WAKE_LEASE_MS = 5000;
+export const WAKE_ARM_GRACE_MS = 30000;
 
 function boundedNumber(value, fallback, min, max, { integer = false, digits = 2 } = {}) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -94,6 +96,8 @@ export class VoiceLiveService {
     this.speechController = undefined;
     this.shutdown = new AbortController();
     this.wakeArmed = false;
+    this.wakeArmedAt = 0;
+    this.wakeLastFeedAt = 0;
     this.wakeSessionId = null;
     this.wakeDetection = null;
     this.wakeDetector = new WakeWordDetector(this.wakeConfig);
@@ -115,6 +119,7 @@ export class VoiceLiveService {
   }
 
   statusPayload() {
+    this.sweepWakeLease();
     const ttsSnapshot = this.ctx.textToSpeech.snapshot();
     const selected = ttsSnapshot.providers.find(provider => provider.id === ttsSnapshot.selected);
     return {
@@ -232,6 +237,8 @@ export class VoiceLiveService {
     }
     this.wakeDetector = new WakeWordDetector(this.wakeConfig);
     this.wakeArmed = true;
+    this.wakeArmedAt = Date.now();
+    this.wakeLastFeedAt = 0;
     this.wakeCapturing = false;
     this.wakeRemainder = '';
     this.lastWakeText = '';
@@ -253,6 +260,8 @@ export class VoiceLiveService {
       this.lastWakeText = finalText;
     }
     this.wakeArmed = false;
+    this.wakeArmedAt = 0;
+    this.wakeLastFeedAt = 0;
     this.wakeCapturing = false;
     this.wakeDetector.reset();
     this.vadEndpoint?.reset();
@@ -280,6 +289,7 @@ export class VoiceLiveService {
     if (typeof sessionId !== 'string' || this.wakeSessionId !== sessionId || !this.wakeArmed) return { armed: false, detected: null };
     if (!Buffer.isBuffer(pcm) || pcm.length < 2 || pcm.length % 2 !== 0) throw new VoiceLiveError('bad-audio', 'Expected 16 kHz mono signed 16-bit PCM', { retryable: false });
     if (this.wake === undefined || !this.wake.ready) throw new VoiceLiveError('wake-unavailable', 'Wake-word model is not ready', { retryable: true });
+    this.wakeLastFeedAt = Date.now();
     const samples = new Float32Array(pcm.length / 2);
     for (let i = 0; i < samples.length; i += 1) samples[i] = pcm.readInt16LE(i * 2) / 32768;
     const text = this.wake.feed(this.engineSession, samples);
@@ -329,6 +339,28 @@ export class VoiceLiveService {
       return { armed: false, detected: found, remainder: command, completed: true };
     }
     return { armed: true, detected: found, remainder: this.wakeRemainder, completed: false };
+  }
+
+  /** Release the single global microphone binding if its owning UI stops sending audio (reload, crash or closed tab). */
+  sweepWakeLease(now = Date.now()) {
+    if (!this.wakeArmed) return false;
+    const receivedAudio = this.wakeLastFeedAt > 0;
+    const reference = receivedAudio ? this.wakeLastFeedAt : this.wakeArmedAt;
+    const lease = receivedAudio ? WAKE_LEASE_MS : WAKE_ARM_GRACE_MS;
+    if (now - reference <= lease) return false;
+    this.wakeArmed = false;
+    this.wakeArmedAt = 0;
+    this.wakeLastFeedAt = 0;
+    this.wakeCapturing = false;
+    this.wakeDetection = null;
+    this.wakeRemainder = '';
+    this.lastWakeText = '';
+    this.wakeSessionId = null;
+    this.wakeDetector.reset();
+    this.vadEndpoint?.reset();
+    this.vadEndpoint = undefined;
+    if (this.engineSession !== undefined) this.wake?.engine.recognizer.reset(this.engineSession);
+    return true;
   }
 
   async executeWakeCommand(sessionId, command) {
@@ -594,6 +626,8 @@ export class VoiceLiveService {
     this.interaction = null;
     this.audio.clear();
     this.wakeArmed = false;
+    this.wakeArmedAt = 0;
+    this.wakeLastFeedAt = 0;
     this.wakeSessionId = null;
     this.wakeDetection = null;
     this.engineSession = undefined;

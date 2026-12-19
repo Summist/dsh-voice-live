@@ -13,7 +13,8 @@ window.__ModuleLoader__.load({
         sent: 'Команда: «{text}»', stopVoice: 'Остановить звук', preparing: 'Модель распознавания речи: {percent}%', loading: 'Загружаю модель распознавания…',
         wakePreparing: 'Детектор слова: {percent}%', wakeLoading: 'Загружаю детектор слова…', wakeRetry: 'Повторить детектор',
         vadPreparing: 'Silero VAD: {percent}%', vadLoading: 'Готовлю Silero VAD…', vadRetry: 'Повторить VAD',
-        listenWake: 'Слушать «{word}»', stopWake: 'Стоп прослушивание', listeningWake: 'Слушаю «{word}»…', wakeCommand: 'Слушаю команду…', wakeHeard: 'Услышан «{keyword}»', wakeRest: 'Остаток фразы: «{text}»',
+        listenWake: 'Слушать «{word}»', listenHere: 'Слушать здесь', listenHereFull: 'Слушать «{word}» в этой вкладке', stopWake: 'Стоп прослушивание', listeningWake: 'Слушаю «{word}»…', wakeCommand: 'Слушаю команду…', wakeHeard: 'Услышан «{keyword}»', wakeRest: 'Остаток фразы: «{text}»',
+        wakeBoundElsewhere: 'Голос привязан к другой вкладке', wakeBoundHere: 'Голос привязан к этой вкладке', wakeStarting: 'Привязываю голос к вкладке…',
         wakeNoMic: 'Не удалось включить прослушивание: {message}',
         settingsOpen: 'Настройки', settingsTitle: 'Настройки Voice Live', settingsSubtitle: 'Голос, распознавание речи, микрофон и тайминги постоянного прослушивания.', closePopup: 'Закрыть окно настроек', later: 'Позже',
         keywordLabel: 'Ключевое слово', aliasesLabel: 'Алиасы через запятую', saveSettings: 'Сохранить', saving: 'Сохраняю…', savedSettings: 'Настройки сохранены', cancelEdit: 'Отмена',
@@ -73,7 +74,8 @@ window.__ModuleLoader__.load({
         sent: 'Command: “{text}”', stopVoice: 'Stop audio', preparing: 'Speech-recognition model: {percent}%', loading: 'Loading the speech-recognition model…',
         wakePreparing: 'Wake detector: {percent}%', wakeLoading: 'Loading wake detector…', wakeRetry: 'Retry detector',
         vadPreparing: 'Silero VAD: {percent}%', vadLoading: 'Preparing Silero VAD…', vadRetry: 'Retry VAD',
-        listenWake: 'Listen for “{word}”', stopWake: 'Stop listening', listeningWake: 'Listening for “{word}”…', wakeCommand: 'Listening for the command…', wakeHeard: 'Heard “{keyword}”', wakeRest: 'Phrase remainder: “{text}”',
+        listenWake: 'Listen for “{word}”', listenHere: 'Listen here', listenHereFull: 'Listen for “{word}” in this tab', stopWake: 'Stop listening', listeningWake: 'Listening for “{word}”…', wakeCommand: 'Listening for the command…', wakeHeard: 'Heard “{keyword}”', wakeRest: 'Phrase remainder: “{text}”',
+        wakeBoundElsewhere: 'Voice is linked to another tab', wakeBoundHere: 'Voice is linked to this tab', wakeStarting: 'Linking voice to this tab…',
         wakeNoMic: 'Could not start listening: {message}',
         settingsOpen: 'Settings', settingsTitle: 'Voice Live settings', settingsSubtitle: 'Voice, speech recognition, microphone and continuous-listening timings.', closePopup: 'Close settings', later: 'Later',
         keywordLabel: 'Wake word', aliasesLabel: 'Comma-separated aliases', saveSettings: 'Save', saving: 'Saving…', savedSettings: 'Settings saved', cancelEdit: 'Cancel',
@@ -295,13 +297,137 @@ window.__ModuleLoader__.load({
       return new Uint8Array(buffer)
     }
     function pcm16Base64(samples) { return b64(pcm16Bytes(samples)) }
+    // One microphone can feed only one bound conversation. This controller outlives a tab's
+    // React view, so switching conversations keeps the active binding alive in the background.
+    const wakeController = (() => {
+      let capture = null
+      let state = { phase: 'off', sessionId: null, result: null, error: null }
+      const listeners = new Set()
+      const snapHandlers = new Map()
+      const publish = patch => {
+        state = { ...state, ...patch }
+        for (const listener of [...listeners]) listener(state)
+      }
+      const subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
+      const get = () => state
+      const registerSnap = (sessionId, handler) => {
+        snapHandlers.set(sessionId, handler)
+        return () => { if (snapHandlers.get(sessionId) === handler) snapHandlers.delete(sessionId) }
+      }
+      const post = async (path, payload, token) => {
+        const response = await fetch(`${BASE}/${path}`, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'content-type': 'application/json', 'x-voice-live-token': token }, body: JSON.stringify(payload ?? {}),
+        })
+        let answer = null
+        try { answer = await response.json() } catch { /* empty error */ }
+        if (!response.ok) throw new Error(answer?.error?.message ?? `HTTP ${response.status}`)
+        return answer
+      }
+      const release = async current => {
+        current.processor.onaudioprocess = null
+        try { current.source.disconnect(); current.processor.disconnect(); current.gain.disconnect() } catch { /* already disconnected */ }
+        for (const track of current.stream.getTracks()) track.stop()
+        try { await current.context.close() } catch { /* closed */ }
+      }
+      const stop = async ({ disarm = true } = {}) => {
+        const current = capture
+        capture = null
+        if (current) await release(current)
+        if (state.phase !== 'off' || state.sessionId !== null || state.result !== null || state.error !== null) {
+          publish({ phase: 'off', sessionId: null, result: null, error: null })
+        }
+        if (current && disarm) { try { await post('wake-disarm', { sessionId: current.sessionId }, current.token) } catch { /* already disarmed */ } }
+      }
+      const start = async ({ sessionId, token, feedMs, microphoneId, initialRevision, translate }) => {
+        if (capture) await stop({ disarm: false })
+        publish({ phase: 'starting', sessionId, result: null, error: null })
+        let stream, context, armed = false
+        try {
+          if (!token) throw new Error(translate('commandFailed'))
+          if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { voiceMessage: translate('noMic') })
+          await post('wake-arm', { sessionId }, token)
+          armed = true
+          stream = await navigator.mediaDevices.getUserMedia(microphoneId ? { audio: { deviceId: { exact: microphoneId } } } : { audio: true })
+          const AudioCtor = window.AudioContext || window.webkitAudioContext
+          context = new AudioCtor()
+          if (context.state === 'suspended') await context.resume()
+          const source = context.createMediaStreamSource(stream)
+          const processor = context.createScriptProcessor(4096, 1, 1)
+          const gain = context.createGain(); gain.gain.value = 0
+          const interval = Math.max(50, Math.min(500, Number(feedMs ?? 100)))
+          const current = {
+            stream, context, source, processor, gain, queue: [], sending: false,
+            minBytes: Math.round(16000 * interval / 1000) * 2, sessionId, token, revision: initialRevision ?? null,
+          }
+          // Continuous listening must not depend on hidden-page timers. Audio callbacks drive
+          // the uplink; replies from Host carry a state revision that triggers an immediate refresh.
+          const flushWake = async () => {
+            if (capture !== current || current.sending || current.queue.length === 0) return
+            if (current.queue.reduce((sum, part) => sum + part.length, 0) < current.minBytes) return
+            current.sending = true
+            const total = current.queue.reduce((sum, part) => sum + part.length, 0)
+            const bytes = new Uint8Array(total); let offset = 0
+            for (const part of current.queue) { bytes.set(part, offset); offset += part.length }
+            current.queue = []
+            try {
+              const r = await fetch(`${BASE}/wake-feed?sessionId=${encodeURIComponent(sessionId)}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'x-voice-live-token': token, 'content-type': 'application/octet-stream' }, body: bytes })
+              const answer = await r.json()
+              if (!r.ok) throw new Error(answer.error?.message ?? `HTTP ${r.status}`)
+              if (capture !== current) return
+              if (answer.armed === false && answer.completed === undefined) {
+                // Pending interactions, a lease expiry or another window's explicit rebind detached this capture.
+                await stop({ disarm: false })
+                return
+              }
+              if (answer.detected) publish({ result: { keyword: answer.detected, remainder: answer.remainder ?? '' } })
+              else if (!answer.completed && typeof answer.remainder === 'string' && state.result && state.result.remainder !== answer.remainder) publish({ result: { ...state.result, remainder: answer.remainder } })
+              if (answer.completed) publish({ result: null })
+              const changed = typeof answer.revision === 'number' && answer.revision !== current.revision
+              if ((answer.completed || changed) && capture === current) {
+                try {
+                  const latestResponse = await fetch(`${BASE}/status`, { credentials: 'same-origin', cache: 'no-store' })
+                  if (!latestResponse.ok) throw new Error(`HTTP ${latestResponse.status}`)
+                  const latest = await latestResponse.json()
+                  if (capture === current) {
+                    current.revision = latest.revision ?? null
+                    snapHandlers.get(sessionId)?.(latest)
+                  }
+                } catch { /* Keep listening after a transient status refresh failure; the next audio response retries. */ }
+              }
+            } catch (error) {
+              if (capture === current) {
+                await stop({ disarm: true })
+                publish({ phase: 'off', sessionId: current.sessionId, result: null, error: translate('wakeNoMic', { message: error.message }) })
+              }
+            } finally {
+              current.sending = false
+              if (capture === current && current.queue.reduce((sum, part) => sum + part.length, 0) >= current.minBytes) void flushWake()
+            }
+          }
+          processor.onaudioprocess = event => {
+            if (capture !== current) return
+            const chunk = resample(new Float32Array(event.inputBuffer.getChannelData(0)), context.sampleRate, 16000)
+            current.queue.push(pcm16Bytes(chunk))
+            void flushWake()
+          }
+          source.connect(processor); processor.connect(gain); gain.connect(context.destination)
+          capture = current
+          publish({ phase: 'listening', sessionId, result: null, error: null })
+        } catch (error) {
+          for (const track of stream?.getTracks?.() ?? []) track.stop()
+          try { await context?.close() } catch { /* closed */ }
+          if (armed) { try { await post('wake-disarm', { sessionId }, token) } catch { /* not armed */ } }
+          publish({ phase: 'off', sessionId, result: null, error: error?.voiceMessage ?? translate('wakeNoMic', { message: error?.message ?? String(error) }) })
+        }
+      }
+      return { get, subscribe, registerSnap, start, stop }
+    })()
     function VoiceControl(props) {
       const { t, sessionId } = props
       const [snap, setSnap] = React.useState({ data: null, offline: false })
       const [local, setLocal] = React.useState('idle')
-      const [wakeLocal, setWakeLocal] = React.useState('off')
-      const [wakeAlways, setWakeAlways] = React.useState(false)
-      const [wakeResult, setWakeResult] = React.useState(null)
+      const [wakeState, setWakeState] = React.useState(() => wakeController.get())
       const [editOpen, setEditOpen] = React.useState(false)
       const [onboardingDismissed, setOnboardingDismissed] = React.useState(false)
       const [hint, setHint] = React.useState(null)
@@ -325,7 +451,6 @@ window.__ModuleLoader__.load({
       const sessionRef = React.useRef(sessionId)
       sessionRef.current = sessionId
       const captureRef = React.useRef(null)
-      const wakeRef = React.useRef(null)
       const audioRef = React.useRef(null)
       const audioUrlRef = React.useRef(null)
       const playedRef = React.useRef(null)
@@ -334,6 +459,8 @@ window.__ModuleLoader__.load({
       const statusRevisionRef = React.useRef(null)
       const localRef = React.useRef('idle')
       localRef.current = local
+      React.useEffect(() => wakeController.subscribe(setWakeState), [])
+      React.useEffect(() => wakeController.registerSnap(sessionId, latest => setSnap({ data: latest, offline: false })), [sessionId])
 
       React.useEffect(() => {
         let alive = true, timer
@@ -345,7 +472,7 @@ window.__ModuleLoader__.load({
             if (!alive) return
             statusRevisionRef.current = data.revision ?? null
             setSnap({ data, offline: false })
-            const active = data.phase !== 'idle' || data.stt?.phase !== 'ready' || !data.tts?.available
+            const active = data.phase !== 'idle' || data.stt?.phase !== 'ready' || !data.tts?.available || data.wake?.armed === true
             timer = setTimeout(poll, active ? 350 : 1500)
           } catch (_error) {
             if (!alive) return
@@ -426,8 +553,6 @@ window.__ModuleLoader__.load({
         stopLocalAudio()
         const capture = captureRef.current
         if (capture) for (const track of capture.stream.getTracks()) track.stop()
-        const wake = wakeRef.current
-        if (wake) { wakeRef.current = null; for (const track of wake.stream.getTracks()) track.stop(); try { wake.context.close() } catch { /* closed */ } }
       }, [releaseCapture, stopLocalAudio])
 
       const startRecording = async () => {
@@ -476,95 +601,18 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try { stopLocalAudio(); await send('interrupt', { sessionId }) } catch (error) { setLocalError(tr(t, 'commandFailed')) } finally { setBusy(false) }
       }
-      const stopWake = async (disarm = true) => {
-        const capture = wakeRef.current
-        wakeRef.current = null
-        if (capture) {
-          capture.processor.onaudioprocess = null
-          for (const track of capture.stream.getTracks()) track.stop()
-          try { await capture.context.close() } catch { /* closed */ }
-        }
-        setWakeLocal('off')
-        if (disarm) { try { await send('wake-disarm', { sessionId }) } catch { /* already disarmed after detection */ } }
-      }
+      const stopWake = async (disarm = true) => { await wakeController.stop({ disarm }) }
       const startWake = async () => {
-        setLocalError(null); setWakeResult(null)
+        setLocalError(null)
         if (!ready || local !== 'idle') return
-        let stream, context
-        try {
-          if (status?.phase === 'speaking' || status?.phase === 'synthesizing') {
-            stopLocalAudio()
-            await send('interrupt', { sessionId }).catch(() => {})
-          }
-          await send('wake-arm', { sessionId })
-          stream = await navigator.mediaDevices.getUserMedia(data?.preferences?.microphoneId ? { audio: { deviceId: { exact: data.preferences.microphoneId } } } : { audio: true })
-          const AudioCtor = window.AudioContext || window.webkitAudioContext
-          context = new AudioCtor()
-          if (context.state === 'suspended') await context.resume()
-          const source = context.createMediaStreamSource(stream)
-          const processor = context.createScriptProcessor(4096, 1, 1)
-          const gain = context.createGain(); gain.gain.value = 0
-          const feedMs = Math.max(50, Math.min(500, Number(data?.preferences?.wakeFeedMs ?? 100)))
-          const capture = { stream, context, source, processor, gain, queue: [], sending: false, minBytes: Math.round(16000 * feedMs / 1000) * 2 }
-          // Audio callbacks keep running while DSH is in the background. Drive both the uplink
-          // and status refresh from them instead of hidden-page timers, which Electron throttles.
-          const flushWake = async () => {
-            if (wakeRef.current !== capture || capture.sending || capture.queue.length === 0) return
-            if (capture.queue.reduce((sum, part) => sum + part.length, 0) < capture.minBytes) return
-            capture.sending = true
-            const total = capture.queue.reduce((sum, part) => sum + part.length, 0)
-            const bytes = new Uint8Array(total); let offset = 0
-            for (const part of capture.queue) { bytes.set(part, offset); offset += part.length }
-            capture.queue = []
-            try {
-              const r = await fetch(`${BASE}/wake-feed?sessionId=${encodeURIComponent(sessionId)}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'x-voice-live-token': token, 'content-type': 'application/octet-stream' }, body: bytes })
-              const answer = await r.json()
-              if (!r.ok) throw new Error(answer.error?.message ?? `HTTP ${r.status}`)
-              if (wakeRef.current !== capture) return
-              if (answer.detected) setWakeResult({ keyword: answer.detected, remainder: answer.remainder ?? '' })
-              else if (!answer.completed && typeof answer.remainder === 'string') setWakeResult(previous => previous ? { ...previous, remainder: answer.remainder } : previous)
-              if (answer.completed) {
-                // The Host already re-armed a fresh detector. Keep this capture and its microphone stream for the next phrase.
-                setWakeResult(null)
-              }
-              const changed = typeof answer.revision === 'number' && answer.revision !== statusRevisionRef.current
-              if ((answer.completed || changed) && wakeRef.current === capture) {
-                try {
-                  const latestResponse = await fetch(`${BASE}/status`, { credentials: 'same-origin', cache: 'no-store' })
-                  if (!latestResponse.ok) throw new Error(`HTTP ${latestResponse.status}`)
-                  const latest = await latestResponse.json()
-                  if (wakeRef.current === capture) {
-                    statusRevisionRef.current = latest.revision ?? null
-                    setSnap({ data: latest, offline: false })
-                  }
-                } catch { /* Keep listening after a transient status refresh failure; the next audio response retries. */ }
-              }
-            } catch (error) {
-              if (wakeRef.current === capture) {
-                setWakeAlways(false); setLocalError(tr(t, 'wakeNoMic', { message: error.message })); void stopWake(true)
-              }
-            } finally {
-              capture.sending = false
-              if (wakeRef.current === capture && capture.queue.reduce((sum, part) => sum + part.length, 0) >= capture.minBytes) void flushWake()
-            }
-          }
-          processor.onaudioprocess = event => {
-            if (wakeRef.current !== capture) return
-            const chunk = resample(new Float32Array(event.inputBuffer.getChannelData(0)), context.sampleRate, 16000)
-            capture.queue.push(pcm16Bytes(chunk))
-            void flushWake()
-          }
-          source.connect(processor); processor.connect(gain); gain.connect(context.destination)
-          wakeRef.current = capture
-          setWakeLocal('listening')
-        } catch (error) {
-          for (const track of stream?.getTracks?.() ?? []) track.stop()
-          try { await context?.close() } catch { /* closed */ }
-          setLocalError(tr(t, 'wakeNoMic', { message: error?.message ?? String(error) }))
-          setWakeAlways(false)
-          setWakeLocal('off')
-          try { await send('wake-disarm', { sessionId }) } catch { /* not armed */ }
+        if (status?.phase === 'speaking' || status?.phase === 'synthesizing') {
+          stopLocalAudio()
+          await send('interrupt', { sessionId }).catch(() => {})
         }
+        await wakeController.start({
+          sessionId, token, feedMs: data?.preferences?.wakeFeedMs, microphoneId: data?.preferences?.microphoneId,
+          initialRevision: statusRevisionRef.current, translate: (key, params) => tr(t, key, params),
+        })
       }
       const openSettings = async () => {
         setDraftKeyword(data?.wake?.keyword ?? 'Дипсик')
@@ -596,7 +644,7 @@ window.__ModuleLoader__.load({
             ttsVoice: draftVoice, sttEngine: draftSttEngine, phraseEndDelayMs: Number(draftPhraseDelay), vadThreshold: Number(draftVadThreshold),
             vadMinSpeechMs: Number(draftMinSpeech), vadMaxPhraseSec: Number(draftMaxPhrase), wakeFeedMs: Number(draftFeedMs),
           })
-          setWakeResult(null); setEditOpen(false); setSaveNotice({ ok: true, text: tr(t, 'savedSettings') })
+          setEditOpen(false); setSaveNotice({ ok: true, text: tr(t, 'savedSettings') })
         } catch (error) {
           // A normal config change may hot-restart only this bundle row, closing the response connection after the write committed.
           let committed = false
@@ -609,7 +657,7 @@ window.__ModuleLoader__.load({
               if (committed) setSnap({ data: latest, offline: false })
             } catch { /* the bundle row may still be reconnecting */ }
           }
-          if (committed) { setWakeResult(null); setEditOpen(false); setSaveNotice({ ok: true, text: tr(t, 'savedSettings') }) }
+          if (committed) { setEditOpen(false); setSaveNotice({ ok: true, text: tr(t, 'savedSettings') }) }
           else setSaveNotice({ ok: false, text: error?.message || tr(t, 'commandFailed') })
         } finally { setSaveBusy(false) }
       }
@@ -653,14 +701,19 @@ window.__ModuleLoader__.load({
       const ready = stt?.phase === 'ready' && !ttsMissing && !snap.offline
       const wakeWord = data?.wake?.keyword ?? 'Дипсик'
       const wakeReady = data?.wake?.phase === 'ready' && data?.vad?.phase === 'ready' && !snap.offline
-      const heard = wakeResult ?? data?.wake?.detected ?? null
-      const wakeActive = wakeAlways || wakeLocal === 'listening'
+      const wakeOwnerId = data?.wake?.armed === true && typeof data.wake.sessionId === 'string' && data.wake.sessionId ? data.wake.sessionId : null
+      const wakeBoundHere = wakeOwnerId === sessionId
+      const wakeBoundElsewhere = wakeOwnerId !== null && !wakeBoundHere
+      const wakeRuntimeHere = wakeState.sessionId === sessionId && wakeState.phase !== 'off'
+      const wakeLocal = wakeRuntimeHere ? wakeState.phase : 'off'
+      const wakeStarting = wakeLocal === 'starting'
+      const wakeResult = wakeRuntimeHere ? wakeState.result : null
+      const wakeError = wakeState.sessionId === sessionId ? wakeState.error : null
+      const heard = wakeBoundHere ? wakeResult ?? data?.wake?.detected ?? null : null
+      const wakeActive = wakeRuntimeHere || wakeBoundHere
       React.useEffect(() => {
-        if (wakeAlways && data?.interaction) {
-          setWakeAlways(false)
-          void stopWake(true)
-        }
-      }, [wakeAlways, data?.interaction])
+        if (wakeRuntimeHere && wakeLocal === 'listening' && data?.interaction) void stopWake(true)
+      }, [wakeRuntimeHere, wakeLocal, data?.interaction])
       let stateText = ''
       let tone = 'var(--dsw-alias-brand-primary)'
       if (local === 'recording') { stateText = tr(t, 'recording'); tone = 'var(--dsw-alias-state-error-primary)' }
@@ -671,10 +724,13 @@ window.__ModuleLoader__.load({
       else if (status?.phase === 'synthesizing') stateText = tr(t, 'synthesizing')
       else if (status?.phase === 'speaking') { stateText = tr(t, 'speaking'); tone = 'var(--dsw-alias-state-success-primary)' }
       else if (status?.phase === 'error') { stateText = tr(t, `err.${status.error?.code}`); if (stateText === `err.${status.error?.code}`) stateText = status.error?.message || tr(t, 'err.default'); tone = 'var(--dsw-alias-state-error-primary)' }
+      else if (wakeBoundElsewhere) { stateText = tr(t, 'wakeBoundElsewhere'); tone = 'var(--dsw-alias-label-secondary)' }
+      else if (wakeStarting) { stateText = tr(t, 'wakeStarting'); tone = 'var(--dsw-alias-brand-primary)' }
       else if (wakeLocal === 'listening') {
         stateText = wakeResult ? `${tr(t, 'wakeHeard', { keyword: wakeResult.keyword })} · ${tr(t, 'wakeCommand')}` : tr(t, 'listeningWake', { word: wakeWord })
         tone = 'var(--dsw-alias-state-success-primary)'
       }
+      else if (wakeBoundHere) { stateText = tr(t, 'wakeBoundHere'); tone = 'var(--dsw-alias-state-success-primary)' }
       else if (heard) { stateText = tr(t, 'wakeHeard', { keyword: heard.keyword }) + (heard.remainder ? ' · ' + tr(t, 'wakeRest', { text: heard.remainder }) : ''); tone = 'var(--dsw-alias-state-success-primary)' }
       else if (stt?.phase === 'unconfigured') { stateText = tr(t, 'chooseModelStatus'); tone = 'var(--dsw-alias-brand-primary)' }
       else if (stt && stt.phase !== 'ready') {
@@ -854,7 +910,7 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
       }, [modalVisible, saveBusy, choosingModel])
-      const wakeDisabled = !ready || !wakeReady || local !== 'idle' || busy
+      const wakeDisabled = !ready || !wakeReady || local !== 'idle' || busy || wakeStarting
       return h('div', { style: T.root },
         h('button', {
           type: 'button', disabled: !ready || wakeActive || local === 'uploading' || busy,
@@ -863,16 +919,16 @@ window.__ModuleLoader__.load({
         }, local === 'recording' ? tr(t, 'stop') : tr(t, 'talk')),
         h('button', {
           type: 'button', disabled: wakeDisabled,
-          style: { ...T.button(wakeDisabled), ...(wakeLocal === 'listening' ? { borderColor: 'var(--dsw-alias-state-success-primary)' } : {}) },
+          style: { ...T.button(wakeDisabled), ...((wakeLocal === 'listening' || wakeBoundHere) ? { borderColor: 'var(--dsw-alias-state-success-primary)' } : {}) },
           'aria-pressed': wakeActive,
+          title: wakeBoundElsewhere ? tr(t, 'listenHereFull', { word: wakeWord }) : undefined,
           onClick: () => {
             if (wakeActive) {
-              setWakeAlways(false)
-              if (wakeLocal === 'listening') void stopWake(true)
+              if (wakeRuntimeHere) void stopWake(true)
               else void send('wake-disarm', { sessionId }).catch(() => {})
-            } else { setWakeAlways(true); void startWake() }
+            } else void startWake()
           },
-        }, wakeActive ? tr(t, 'stopWake') : tr(t, 'listenWake', { word: wakeWord })),
+        }, wakeStarting ? tr(t, 'wakeStarting') : wakeActive ? tr(t, 'stopWake') : wakeBoundElsewhere ? tr(t, 'listenHere') : tr(t, 'listenWake', { word: wakeWord })),
         choosingModel ? h('button', {
           type: 'button', disabled: saveBusy, 'aria-haspopup': 'dialog', 'aria-expanded': onboardingVisible,
           style: T.button(saveBusy), onClick: () => { setOnboardingDismissed(false); setSaveNotice(null) },
@@ -887,7 +943,7 @@ window.__ModuleLoader__.load({
           style: { ...T.text, width: '100%', whiteSpace: 'normal', color: 'var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-primary))' },
         }, data.interaction.text) : null,
         local === 'recording' ? h('span', { style: T.dot('var(--dsw-alias-state-error-primary)'), 'aria-hidden': true }) : null,
-        wakeLocal === 'listening' ? h('span', { style: T.dot('var(--dsw-alias-state-success-primary)'), 'aria-hidden': true }) : null,
+        wakeLocal === 'listening' || wakeBoundHere ? h('span', { style: T.dot('var(--dsw-alias-state-success-primary)'), 'aria-hidden': true }) : null,
         stateText ? h('span', { role: 'status', style: { ...T.text, color: tone } }, stateText) : null,
         stt?.phase === 'downloading' ? h('div', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(stt.percent ?? 0), style: T.track }, h('div', { style: T.fill(stt.percent ?? 0) })) : null,
         stt && (stt.phase === 'failed' || stt.phase === 'cancelled') ? h('button', {
@@ -903,7 +959,7 @@ window.__ModuleLoader__.load({
           onClick: async () => { setBusy(true); setLocalError(null); try { await send('vad-retry') } catch { setLocalError(tr(t, 'commandFailed')) } finally { setBusy(false) } },
         }, tr(t, 'vadRetry')) : null,
         status?.phase === 'speaking' ? h('button', { type: 'button', disabled: busy, style: T.button(busy), onClick: () => { void interrupt() } }, tr(t, 'stopVoice')) : null,
-        localError || snap.offline ? h('span', { role: 'alert', style: { ...T.text, ...T.error } }, localError ?? tr(t, 'disconnected')) : null)
+        localError || wakeError || snap.offline ? h('span', { role: 'alert', style: { ...T.text, ...T.error } }, localError ?? wakeError ?? tr(t, 'disconnected')) : null)
     }
     return {
       inject: ['slots', 'locale'],

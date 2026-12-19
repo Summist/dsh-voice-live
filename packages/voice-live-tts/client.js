@@ -272,9 +272,9 @@ window.__ModuleLoader__.load({
           h('span', { style: T.text }, t('composer.disconnected')))
       }
       if (phase === 'ready') {
-        return h('div', { style: T.root, role: 'status', title: `${t('brand')} · ${t('details.readyDetail')}` },
-          h('span', { style: T.dot(phaseColor(phase)), 'aria-hidden': true }),
-          h('span', { style: T.text }, t('composer.ready')))
+        // Readiness is global, not a property of every conversation. Voice Live shows the
+        // per-tab binding/status in its own dock; avoid repeating “voice ready” in every tab.
+        return null
       }
       if (phase === 'failed' || phase === 'cancelled') {
         const error = data?.error
