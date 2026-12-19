@@ -12,6 +12,7 @@ function harness(overrides = {}) {
   const calls = { settings: [], transcribe: [], feed: [], interrupt: [], playback: [] };
   const service = {
     statusPayload: () => ({ phase: 'idle', sessionId: null, stt: { phase: 'ready' }, tts: { available: true } }),
+    snapshot: () => ({ revision: 7 }),
     retryStt: () => true, cancelStt: () => true, retryWake: () => false, cancelWake: () => false,
     vad: { retry: () => false, cancel: () => false },
     updateWakeSettings: async body => { calls.settings.push(body); return { keyword: body.keyword, aliases: body.aliases, persisted: true }; },
@@ -121,7 +122,7 @@ test('wake-feed carries in-memory binary PCM for the current session only with v
   assert.equal((await request('wake-feed', { query: '?sessionId=s1', headers: { 'x-voice-live-token': token }, body: pcm })).status, 200);
   const answer = await request('wake-feed', { query: '?sessionId=s1', headers: { 'x-voice-live-token': token, 'content-type': 'application/octet-stream' }, body: pcm });
   assert.equal(answer.status, 200);
-  assert.deepEqual(answer.json, { ok: true, armed: true, detected: null, remainder: '', completed: false });
+  assert.deepEqual(answer.json, { ok: true, armed: true, detected: null, remainder: '', completed: false, revision: 7 });
   assert.deepEqual(calls.feed, [{ sessionId: 's1', bytes: 6 }, { sessionId: 's1', bytes: 6 }]);
   assert.equal((await request('wake-feed', { query: '?sessionId=s1', headers: {}, body: pcm })).status, 403);
 });
@@ -136,6 +137,22 @@ test('audio is returned as non-cacheable WAV to the owner with a valid token, un
   assert.deepEqual(ok.buffer, Buffer.from('RIFF-test-wav'));
   assert.equal((await request('audio', { query: '?id=missing', headers: { 'x-voice-live-token': token } })).status, 404);
   assert.equal((await request('audio', { query: '?id=a1' })).status, 403);
+});
+
+test('wake-feed reports the state revision produced while processing the audio', async () => {
+  let revision = 10;
+  const { request } = harness({
+    snapshot: () => ({ revision }),
+    feedWake: () => {
+      revision += 2;
+      return { armed: true, detected: 'Дипсик', remainder: '', completed: true };
+    },
+  });
+  const token = (await request('status')).json.controlToken;
+  const answer = await request('wake-feed', { query: '?sessionId=s1', headers: { 'x-voice-live-token': token }, body: Buffer.alloc(640) });
+  assert.equal(answer.status, 200);
+  assert.equal(answer.json.revision, 12);
+  assert.equal(answer.json.detected, 'Дипсик');
 });
 
 test('failed route registration rolls back every handler and dispose unregisters them', () => {

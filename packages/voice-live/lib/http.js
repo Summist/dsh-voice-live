@@ -96,7 +96,7 @@ export function registerVoiceLiveRoutes(webServer, service) {
     try {
       const sessionId = new URL(req.url, 'http://127.0.0.1').searchParams.get('sessionId');
       const result = service.feedWake(sessionId, await readBinary(req));
-      json(res, 200, { ok: true, ...result });
+      json(res, 200, { ok: true, ...result, revision: service.snapshot().revision });
     } catch (error) { reject(res, error.status ?? 422, errorSummary(error)); }
   };
   const audio = (req, res, peer) => {

@@ -331,6 +331,7 @@ window.__ModuleLoader__.load({
       const playedRef = React.useRef(null)
       const popupOwner = React.useRef({}).current
       const hintReadyRef = React.useRef(false)
+      const statusRevisionRef = React.useRef(null)
       const localRef = React.useRef('idle')
       localRef.current = local
 
@@ -342,6 +343,7 @@ window.__ModuleLoader__.load({
             if (!r.ok) throw new Error(`HTTP ${r.status}`)
             const data = await r.json()
             if (!alive) return
+            statusRevisionRef.current = data.revision ?? null
             setSnap({ data, offline: false })
             const active = data.phase !== 'idle' || data.stt?.phase !== 'ready' || !data.tts?.available
             timer = setTimeout(poll, active ? 350 : 1500)
@@ -425,7 +427,7 @@ window.__ModuleLoader__.load({
         const capture = captureRef.current
         if (capture) for (const track of capture.stream.getTracks()) track.stop()
         const wake = wakeRef.current
-        if (wake) { clearInterval(wake.timer); for (const track of wake.stream.getTracks()) track.stop(); try { wake.context.close() } catch { /* closed */ } wakeRef.current = null }
+        if (wake) { wakeRef.current = null; for (const track of wake.stream.getTracks()) track.stop(); try { wake.context.close() } catch { /* closed */ } }
       }, [releaseCapture, stopLocalAudio])
 
       const startRecording = async () => {
@@ -478,7 +480,6 @@ window.__ModuleLoader__.load({
         const capture = wakeRef.current
         wakeRef.current = null
         if (capture) {
-          clearInterval(capture.timer)
           capture.processor.onaudioprocess = null
           for (const track of capture.stream.getTracks()) track.stop()
           try { await capture.context.close() } catch { /* closed */ }
@@ -503,15 +504,13 @@ window.__ModuleLoader__.load({
           const source = context.createMediaStreamSource(stream)
           const processor = context.createScriptProcessor(4096, 1, 1)
           const gain = context.createGain(); gain.gain.value = 0
-          const capture = { stream, context, source, processor, gain, queue: [], sending: false, timer: null }
-          processor.onaudioprocess = event => {
-            if (wakeRef.current !== capture) return
-            const chunk = resample(new Float32Array(event.inputBuffer.getChannelData(0)), context.sampleRate, 16000)
-            capture.queue.push(pcm16Bytes(chunk))
-          }
-          source.connect(processor); processor.connect(gain); gain.connect(context.destination)
-          capture.timer = setInterval(async () => {
+          const feedMs = Math.max(50, Math.min(500, Number(data?.preferences?.wakeFeedMs ?? 100)))
+          const capture = { stream, context, source, processor, gain, queue: [], sending: false, minBytes: Math.round(16000 * feedMs / 1000) * 2 }
+          // Audio callbacks keep running while DSH is in the background. Drive both the uplink
+          // and status refresh from them instead of hidden-page timers, which Electron throttles.
+          const flushWake = async () => {
             if (wakeRef.current !== capture || capture.sending || capture.queue.length === 0) return
+            if (capture.queue.reduce((sum, part) => sum + part.length, 0) < capture.minBytes) return
             capture.sending = true
             const total = capture.queue.reduce((sum, part) => sum + part.length, 0)
             const bytes = new Uint8Array(total); let offset = 0
@@ -521,17 +520,41 @@ window.__ModuleLoader__.load({
               const r = await fetch(`${BASE}/wake-feed?sessionId=${encodeURIComponent(sessionId)}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'x-voice-live-token': token, 'content-type': 'application/octet-stream' }, body: bytes })
               const answer = await r.json()
               if (!r.ok) throw new Error(answer.error?.message ?? `HTTP ${r.status}`)
+              if (wakeRef.current !== capture) return
               if (answer.detected) setWakeResult({ keyword: answer.detected, remainder: answer.remainder ?? '' })
               else if (!answer.completed && typeof answer.remainder === 'string') setWakeResult(previous => previous ? { ...previous, remainder: answer.remainder } : previous)
               if (answer.completed) {
                 // The Host already re-armed a fresh detector. Keep this capture and its microphone stream for the next phrase.
                 setWakeResult(null)
-                void fetch(`${BASE}/status`, { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json()).then(latest => {
-                  if (wakeRef.current === capture) setSnap({ data: latest, offline: false })
-                }).catch(() => {})
               }
-            } catch (error) { setWakeAlways(false); setLocalError(tr(t, 'wakeNoMic', { message: error.message })); void stopWake(true) } finally { capture.sending = false }
-          }, Math.max(50, Math.min(500, Number(data?.preferences?.wakeFeedMs ?? 100))))
+              const changed = typeof answer.revision === 'number' && answer.revision !== statusRevisionRef.current
+              if ((answer.completed || changed) && wakeRef.current === capture) {
+                try {
+                  const latestResponse = await fetch(`${BASE}/status`, { credentials: 'same-origin', cache: 'no-store' })
+                  if (!latestResponse.ok) throw new Error(`HTTP ${latestResponse.status}`)
+                  const latest = await latestResponse.json()
+                  if (wakeRef.current === capture) {
+                    statusRevisionRef.current = latest.revision ?? null
+                    setSnap({ data: latest, offline: false })
+                  }
+                } catch { /* Keep listening after a transient status refresh failure; the next audio response retries. */ }
+              }
+            } catch (error) {
+              if (wakeRef.current === capture) {
+                setWakeAlways(false); setLocalError(tr(t, 'wakeNoMic', { message: error.message })); void stopWake(true)
+              }
+            } finally {
+              capture.sending = false
+              if (wakeRef.current === capture && capture.queue.reduce((sum, part) => sum + part.length, 0) >= capture.minBytes) void flushWake()
+            }
+          }
+          processor.onaudioprocess = event => {
+            if (wakeRef.current !== capture) return
+            const chunk = resample(new Float32Array(event.inputBuffer.getChannelData(0)), context.sampleRate, 16000)
+            capture.queue.push(pcm16Bytes(chunk))
+            void flushWake()
+          }
+          source.connect(processor); processor.connect(gain); gain.connect(context.destination)
           wakeRef.current = capture
           setWakeLocal('listening')
         } catch (error) {
